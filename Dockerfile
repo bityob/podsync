@@ -3,7 +3,7 @@
 # Download yt-dlp in its own stage, so editing the source doesn't download it
 # again. A cached build keeps the yt-dlp it downloaded first: set
 # YTDLP_VERSION, or build with --no-cache, to get a newer one.
-FROM alpine:3.24 AS ytdl
+FROM --platform=$BUILDPLATFORM alpine:3.24 AS ytdl
 RUN apk --no-cache add wget ca-certificates
 ARG YTDLP_VERSION=latest
 RUN if [ "$YTDLP_VERSION" = "latest" ]; then \
@@ -14,7 +14,12 @@ RUN if [ "$YTDLP_VERSION" = "latest" ]; then \
     wget -O /usr/bin/yt-dlp "$url" && \
     chmod a+rx /usr/bin/yt-dlp
 
-FROM golang:1.26 AS builder
+# Runs on the build machine and cross-compiles for the target platform, so
+# building an amd64 image on an arm64 machine doesn't compile under emulation
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+ARG TARGETOS
+ARG TARGETARCH
+ENV CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH}
 
 WORKDIR /build
 
