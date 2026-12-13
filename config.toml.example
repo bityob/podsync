@@ -175,6 +175,13 @@ vimeo = [ # Multiple keys will be rotated.
 self_update = true
 # Download timeout in minutes.
 timeout = 15
+# Optional, stream youtube-dl stdout/stderr to the log in real time (line by line,
+# including download progress updates) instead of buffering the output until the
+# command finishes. Also periodically logs the size of the file yt-dlp is writing
+# so ffmpeg post-processing (audio extraction / remux) is visible as file growth.
+# Useful for debugging slow or stuck downloads.
+# Automatically enabled when running with --debug or log.debug = true.
+verbose = false
 
 # Optional log config. If not specified logs to the stdout
 [log]
