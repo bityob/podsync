@@ -166,6 +166,16 @@ func Build(_ctx context.Context, feed *model.Feed, cfg *Config, hostname string)
 				mimeOverride = mime
 			}
 		}
+		if ext := normalizeExtension(episode.Extension); ext != "" {
+			// Keep the type the episode was saved with, the feed format may have changed since
+			if mime, ok := enclosureMIMEOverrides[ext]; ok {
+				enclosureType = itunes.M4A
+				mimeOverride = mime
+			} else if episodeType := enclosureTypeFromExtension(ext); episodeType != -1 {
+				enclosureType = episodeType
+				mimeOverride = ""
+			}
+		}
 
 		var (
 			episodeName = EpisodeName(cfg, episode)
@@ -198,11 +208,20 @@ func Build(_ctx context.Context, feed *model.Feed, cfg *Config, hostname string)
 }
 
 func EpisodeName(feedConfig *Config, episode *model.Episode) string {
-	return fmt.Sprintf("%s.%s", EpisodeBaseName(feedConfig, episode), episodeExtension(feedConfig))
+	return fmt.Sprintf("%s.%s", EpisodeBaseName(feedConfig, episode), EpisodeExtension(feedConfig, episode))
 }
 
 func LegacyEpisodeName(feedConfig *Config, episode *model.Episode) string {
-	return fmt.Sprintf("%s.%s", episode.ID, episodeExtension(feedConfig))
+	return fmt.Sprintf("%s.%s", episode.ID, EpisodeExtension(feedConfig, episode))
+}
+
+// EpisodeExtension returns the extension the episode was saved with,
+// or the feed's current extension for episodes that don't record one.
+func EpisodeExtension(feedConfig *Config, episode *model.Episode) string {
+	if ext := normalizeExtension(episode.Extension); ext != "" {
+		return ext
+	}
+	return FeedExtension(feedConfig)
 }
 
 // enclosureMIMEOverrides maps custom format extensions that have no
@@ -213,7 +232,11 @@ var enclosureMIMEOverrides = map[string]string{
 }
 
 func EnclosureFromExtension(feedConfig *Config) itunes.EnclosureType {
-	ext := normalizeExtension(feedConfig.CustomFormat.Extension)
+	return enclosureTypeFromExtension(feedConfig.CustomFormat.Extension)
+}
+
+func enclosureTypeFromExtension(extension string) itunes.EnclosureType {
+	ext := normalizeExtension(extension)
 
 	switch ext {
 	case "m4a":
@@ -305,7 +328,8 @@ func ValidateCustomExtension(extension string) error {
 	return nil
 }
 
-func episodeExtension(feedConfig *Config) string {
+// FeedExtension returns the extension new episodes of the feed are saved with.
+func FeedExtension(feedConfig *Config) string {
 	defaultExt := "mp4"
 	if feedConfig.Format == model.FormatAudio {
 		defaultExt = "mp3"

@@ -226,6 +226,7 @@ func (u *Manager) downloadEpisodes(ctx context.Context, feedConfig *feed.Config,
 			if err := u.db.UpdateEpisode(feedID, episode.ID, func(episode *model.Episode) error {
 				episode.Size = size
 				episode.Status = model.EpisodeDownloaded
+				episode.Extension = feed.FeedExtension(feedConfig)
 				return nil
 			}); err != nil {
 				logger.WithError(err).Error("failed to update file info")
@@ -313,6 +314,7 @@ func (u *Manager) downloadEpisodes(ctx context.Context, feedConfig *feed.Config,
 		if err := u.db.UpdateEpisode(feedID, episode.ID, func(episode *model.Episode) error {
 			episode.Size = fileSize
 			episode.Status = model.EpisodeDownloaded
+			episode.Extension = feed.FeedExtension(feedConfig)
 			return nil
 		}); err != nil {
 			return err

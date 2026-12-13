@@ -161,3 +161,55 @@ func TestEpisodeNameWithCustomExtensionNormalization(t *testing.T) {
 	cfg.CustomFormat.Extension = "../bad"
 	assert.Equal(t, "abc123.mp4", EpisodeName(cfg, episode))
 }
+
+func TestBuildXMLKeepsEpisodeExtensionAfterFormatChange(t *testing.T) {
+	feed := model.Feed{
+		Format: model.FormatCustom,
+		Episodes: []*model.Episode{
+			{ID: "old", Status: model.EpisodeDownloaded, Title: "old", Extension: "mp3"},
+			{ID: "new", Status: model.EpisodeDownloaded, Title: "new", Extension: "m4a"},
+		},
+	}
+
+	// The feed was mp3 and is now m4a
+	cfg := Config{
+		ID:           "test",
+		Format:       model.FormatCustom,
+		CustomFormat: CustomFormat{YouTubeDLFormat: "bestaudio[ext=m4a]", Extension: "m4a"},
+	}
+
+	out, err := Build(context.Background(), &feed, &cfg, "http://localhost/")
+	require.NoError(t, err)
+	require.Len(t, out.Items, 2)
+
+	assert.EqualValues(t, "http://localhost/test/old.mp3", out.Items[0].Enclosure.URL)
+	assert.EqualValues(t, itunes.MP3, out.Items[0].Enclosure.Type)
+	assert.EqualValues(t, "http://localhost/test/new.m4a", out.Items[1].Enclosure.URL)
+	assert.EqualValues(t, itunes.M4A, out.Items[1].Enclosure.Type)
+}
+
+func TestBuildXMLEpisodeExtensionOverridesMIMEType(t *testing.T) {
+	feed := model.Feed{
+		Format: model.FormatCustom,
+		Episodes: []*model.Episode{
+			{ID: "old", Status: model.EpisodeDownloaded, Title: "old", Extension: "mp3"},
+			{ID: "new", Status: model.EpisodeDownloaded, Title: "new", Extension: "opus"},
+		},
+	}
+
+	// The feed was mp3 and is now opus, which has its own MIME type
+	cfg := Config{
+		ID:           "test",
+		Format:       model.FormatCustom,
+		CustomFormat: CustomFormat{YouTubeDLFormat: "bestaudio", Extension: "opus"},
+	}
+
+	out, err := Build(context.Background(), &feed, &cfg, "http://localhost/")
+	require.NoError(t, err)
+	require.Len(t, out.Items, 2)
+
+	assert.EqualValues(t, "http://localhost/test/old.mp3", out.Items[0].Enclosure.URL)
+	assert.Equal(t, "audio/mpeg", out.Items[0].Enclosure.TypeFormatted)
+	assert.EqualValues(t, "http://localhost/test/new.opus", out.Items[1].Enclosure.URL)
+	assert.Equal(t, "audio/ogg", out.Items[1].Enclosure.TypeFormatted)
+}
