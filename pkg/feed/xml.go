@@ -224,6 +224,10 @@ func EpisodeExtension(feedConfig *Config, episode *model.Episode) string {
 	return FeedExtension(feedConfig)
 }
 
+// KnownExtensions are the extensions podsync may have saved episodes with, used to find
+// files of episodes that were downloaded before their extension was recorded.
+var KnownExtensions = []string{"mp3", "m4a", "mp4", "m4v", "mov", "opus", "ogg", "webm"}
+
 // enclosureMIMEOverrides maps custom format extensions that have no
 // itunes.EnclosureType to the MIME type written to the feed.
 var enclosureMIMEOverrides = map[string]string{

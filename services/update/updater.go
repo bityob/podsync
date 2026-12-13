@@ -68,6 +68,11 @@ func (u *Manager) Update(ctx context.Context, feedConfig *feed.Config) error {
 		return errors.Wrap(err, "update failed")
 	}
 
+	if err := u.recordExtensions(ctx, feedConfig); err != nil {
+		// Not fatal: these episodes keep using the feed's extension, as before
+		log.WithError(err).Warn("failed to record extensions of downloaded episodes")
+	}
+
 	// Fetch episodes for download
 	episodesToDownload, err := u.fetchEpisodes(ctx, feedConfig)
 	if err != nil {
@@ -150,6 +155,62 @@ func (u *Manager) updateFeed(ctx context.Context, feedConfig *feed.Config) error
 	}
 
 	log.Debug("successfully saved updates to storage")
+	return nil
+}
+
+// recordExtensions finds the files of downloaded episodes that were saved before podsync recorded
+// their extension, and records it. Without it, changing the feed format (e.g. mp3 to m4a) would
+// point these episodes at files that don't exist.
+func (u *Manager) recordExtensions(ctx context.Context, feedConfig *feed.Config) error {
+	var (
+		feedID = feedConfig.ID
+		list   []*model.Episode
+	)
+
+	if err := u.db.WalkEpisodes(ctx, feedID, func(episode *model.Episode) error {
+		if episode.Status == model.EpisodeDownloaded && episode.Extension == "" {
+			list = append(list, episode)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	// Try the feed's current extension first, it's the right one unless the format changed
+	candidates := []string{feed.FeedExtension(feedConfig)}
+	for _, ext := range feed.KnownExtensions {
+		if ext != candidates[0] {
+			candidates = append(candidates, ext)
+		}
+	}
+
+	for _, episode := range list {
+		logger := log.WithField("episode_id", episode.ID)
+		found := ""
+		for _, ext := range candidates {
+			path := fmt.Sprintf("%s/%s.%s", feedID, feed.EpisodeBaseName(feedConfig, episode), ext)
+			if _, err := u.fs.Size(ctx, path); err == nil {
+				found = ext
+				break
+			} else if !os.IsNotExist(err) {
+				return errors.Wrapf(err, "failed to stat %s", path)
+			}
+		}
+
+		if found == "" {
+			logger.Warn("no file found on disk for downloaded episode, can't record its extension")
+			continue
+		}
+
+		logger.Debugf("recording extension %q", found)
+		if err := u.db.UpdateEpisode(feedID, episode.ID, func(episode *model.Episode) error {
+			episode.Extension = found
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
