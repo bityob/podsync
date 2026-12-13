@@ -156,13 +156,24 @@ func Build(_ctx context.Context, feed *model.Feed, cfg *Config, hostname string)
 		if feed.Format == model.FormatAudio {
 			enclosureType = itunes.MP3
 		}
+		var mimeOverride string
 		if feed.Format == model.FormatCustom {
 			enclosureType = EnclosureFromExtension(cfg)
+			if mime, ok := enclosureMIMEOverrides[normalizeExtension(cfg.CustomFormat.Extension)]; ok {
+				// Placeholder that passes the podcast library validation, the
+				// MIME type is replaced after the item is added.
+				enclosureType = itunes.M4A
+				mimeOverride = mime
+			}
 		}
-		if episode.Extension != "" {
+		if ext := normalizeExtension(episode.Extension); ext != "" {
 			// Keep the type the episode was saved with, the feed format may have changed since
-			if episodeType := enclosureTypeFromExtension(episode.Extension); episodeType != -1 {
+			if mime, ok := enclosureMIMEOverrides[ext]; ok {
+				enclosureType = itunes.M4A
+				mimeOverride = mime
+			} else if episodeType := enclosureTypeFromExtension(ext); episodeType != -1 {
 				enclosureType = episodeType
+				mimeOverride = ""
 			}
 		}
 
@@ -184,8 +195,12 @@ func Build(_ctx context.Context, feed *model.Feed, cfg *Config, hostname string)
 			item.IExplicit = "false"
 		}
 
-		if _, err := p.AddItem(item); err != nil {
+		n, err := p.AddItem(item)
+		if err != nil {
 			return nil, errors.Wrapf(err, "failed to add item to podcast (id %q)", episode.ID)
+		}
+		if mimeOverride != "" && n > 0 && p.Items[n-1].Enclosure != nil {
+			p.Items[n-1].Enclosure.TypeFormatted = mimeOverride
 		}
 	}
 
@@ -212,6 +227,13 @@ func EpisodeExtension(feedConfig *Config, episode *model.Episode) string {
 // KnownExtensions are the extensions podsync may have saved episodes with, used to find
 // files of episodes that were downloaded before their extension was recorded.
 var KnownExtensions = []string{"mp3", "m4a", "mp4", "m4v", "mov", "opus", "ogg", "webm"}
+
+// enclosureMIMEOverrides maps custom format extensions that have no
+// itunes.EnclosureType to the MIME type written to the feed.
+var enclosureMIMEOverrides = map[string]string{
+	"opus": "audio/ogg",
+	"ogg":  "audio/ogg",
+}
 
 func EnclosureFromExtension(feedConfig *Config) itunes.EnclosureType {
 	return enclosureTypeFromExtension(feedConfig.CustomFormat.Extension)

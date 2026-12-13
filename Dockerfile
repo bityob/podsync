@@ -3,7 +3,7 @@
 # ---------- yt-dlp downloader ----------
 # Separate stage so that changing Go source code does not invalidate the
 # yt-dlp download layer, and vice versa.
-FROM alpine:3.22 AS ytdl
+FROM alpine:3.24 AS ytdl
 RUN apk --no-cache add wget ca-certificates
 ARG YTDLP_VERSION=latest
 RUN if [ "$YTDLP_VERSION" = "latest" ]; then \
@@ -15,7 +15,7 @@ RUN if [ "$YTDLP_VERSION" = "latest" ]; then \
     chmod a+rx /usr/bin/yt-dlp
 
 # ---------- Go builder ----------
-FROM golang:1.25 AS builder
+FROM golang:1.26 AS builder
 
 WORKDIR /build
 
@@ -43,8 +43,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     make build
 
 # ---------- Final runtime image ----------
-# Alpine 3.22 will go EOL on 2027-05-01
-FROM alpine:3.22
+# Alpine 3.24 will go EOL on 2028-05-01
+FROM alpine:3.24
 
 WORKDIR /app
 
