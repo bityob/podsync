@@ -155,9 +155,12 @@ func (u *Manager) updateFeed(ctx context.Context, feedConfig *feed.Config) error
 
 func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config) ([]*model.Episode, error) {
 	var (
-		feedID       = feedConfig.ID
-		downloadList []*model.Episode
-		pageSize     = feedConfig.PageSize
+		feedID            = feedConfig.ID
+		downloadList      []*model.Episode
+		pageSize          = feedConfig.PageSize
+		alreadyDownloaded = 0
+		filteredOut       = 0
+		overPageSize      = 0
 	)
 
 	log.WithField("page_size", pageSize).Info("fetching episodes for download")
@@ -170,16 +173,19 @@ func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config) ([
 		if episode.Status != model.EpisodeNew && episode.Status != model.EpisodeError {
 			// File already downloaded
 			logger.Infof("skipping due to already downloaded")
+			alreadyDownloaded++
 			return nil
 		}
 
 		if !matchFilters(episode, &feedConfig.Filters) {
+			filteredOut++
 			return nil
 		}
 
 		// Limit the number of episodes downloaded at once
 		pageSize--
 		if pageSize < 0 {
+			overPageSize++
 			return nil
 		}
 
@@ -191,6 +197,13 @@ func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config) ([
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to build update list")
 	}
+
+	log.WithFields(log.Fields{
+		"queued":             len(downloadList),
+		"already_downloaded": alreadyDownloaded,
+		"filtered_out":       filteredOut,
+		"over_page_size":     overPageSize,
+	}).Info("episodes to download")
 
 	return downloadList, nil
 }
