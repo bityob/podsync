@@ -25,8 +25,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 COPY . .
 
-ENV TAG="nightly"
-ENV COMMIT=""
+# Pass with --build-arg to stamp the version and commit into the binary
+ARG TAG=nightly
+ARG COMMIT=""
+ENV TAG=${TAG} COMMIT=${COMMIT}
 
 # Cache mounts keep Go's build cache between image builds, so a rebuild only
 # compiles the packages that changed
