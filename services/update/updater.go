@@ -64,12 +64,13 @@ func (u *Manager) Update(ctx context.Context, feedConfig *feed.Config) error {
 
 	started := time.Now()
 
-	if err := u.updateFeed(ctx, feedConfig); err != nil {
+	fetched, err := u.updateFeed(ctx, feedConfig)
+	if err != nil {
 		return errors.Wrap(err, "update failed")
 	}
 
 	// Fetch episodes for download
-	episodesToDownload, err := u.fetchEpisodes(ctx, feedConfig)
+	episodesToDownload, err := u.fetchEpisodes(ctx, feedConfig, fetched)
 	if err != nil {
 		return errors.Wrap(err, "fetch episodes failed")
 	}
@@ -95,29 +96,30 @@ func (u *Manager) Update(ctx context.Context, feedConfig *feed.Config) error {
 	return nil
 }
 
-// updateFeed pulls API for new episodes and saves them to database
-func (u *Manager) updateFeed(ctx context.Context, feedConfig *feed.Config) error {
+// updateFeed pulls API for new episodes and saves them to database.
+// Returns the IDs of the episodes the API returned.
+func (u *Manager) updateFeed(ctx context.Context, feedConfig *feed.Config) (map[string]struct{}, error) {
 	info, err := builder.ParseURL(feedConfig.URL)
 	if err != nil {
-		return errors.Wrapf(err, "failed to parse URL: %s", feedConfig.URL)
+		return nil, errors.Wrapf(err, "failed to parse URL: %s", feedConfig.URL)
 	}
 
 	keyProvider, ok := u.keys[info.Provider]
 	if !ok {
-		return errors.Errorf("key provider %q not loaded", info.Provider)
+		return nil, errors.Errorf("key provider %q not loaded", info.Provider)
 	}
 
 	// Create an updater for this feed type
 	provider, err := builder.New(ctx, info.Provider, keyProvider.Get(), u.downloader)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// Query API to get episodes
 	log.Debug("building feed")
 	result, err := provider.Build(ctx, feedConfig)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	log.Debugf("received %d episode(s) for %q", len(result.Episodes), result.Title)
@@ -129,15 +131,17 @@ func (u *Manager) updateFeed(ctx context.Context, feedConfig *feed.Config) error
 		}
 		return nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 
 	if err := u.db.AddFeed(ctx, feedConfig.ID, result); err != nil {
-		return err
+		return nil, err
 	}
 
+	fetched := make(map[string]struct{}, len(result.Episodes))
 	for _, episode := range result.Episodes {
 		delete(episodeSet, episode.ID)
+		fetched[episode.ID] = struct{}{}
 	}
 
 	// removing episodes that are no longer available in the feed and not downloaded or cleaned
@@ -145,19 +149,25 @@ func (u *Manager) updateFeed(ctx context.Context, feedConfig *feed.Config) error
 		log.Infof("removing episode %q", id)
 		err := u.db.DeleteEpisode(feedConfig.ID, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	log.Debug("successfully saved updates to storage")
-	return nil
+	return fetched, nil
 }
 
-func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config) ([]*model.Episode, error) {
+// fetchEpisodes builds the download list. fetched holds the IDs the API just returned:
+// the database keeps every episode the feed ever had, so only these are logged one by one.
+func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config, fetched map[string]struct{}) ([]*model.Episode, error) {
 	var (
-		feedID       = feedConfig.ID
-		downloadList []*model.Episode
-		pageSize     = feedConfig.PageSize
+		feedID            = feedConfig.ID
+		downloadList      []*model.Episode
+		pageSize          = feedConfig.PageSize
+		alreadyDownloaded = 0
+		olderInDB         = 0
+		filteredOut       = 0
+		overPageSize      = 0
 	)
 
 	log.WithField("page_size", pageSize).Info("fetching episodes for download")
@@ -168,18 +178,26 @@ func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config) ([
 			logger = log.WithFields(log.Fields{"episode_id": episode.ID})
 		)
 		if episode.Status != model.EpisodeNew && episode.Status != model.EpisodeError {
+			if _, ok := fetched[episode.ID]; !ok {
+				// Downloaded in the past, not part of this fetch
+				olderInDB++
+				return nil
+			}
 			// File already downloaded
 			logger.Infof("skipping due to already downloaded")
+			alreadyDownloaded++
 			return nil
 		}
 
 		if !matchFilters(episode, &feedConfig.Filters) {
+			filteredOut++
 			return nil
 		}
 
 		// Limit the number of episodes downloaded at once
 		pageSize--
 		if pageSize < 0 {
+			overPageSize++
 			return nil
 		}
 
@@ -191,6 +209,15 @@ func (u *Manager) fetchEpisodes(ctx context.Context, feedConfig *feed.Config) ([
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to build update list")
 	}
+
+	log.WithFields(log.Fields{
+		"fetched":            len(fetched),
+		"queued":             len(downloadList),
+		"already_downloaded": alreadyDownloaded,
+		"filtered_out":       filteredOut,
+		"over_page_size":     overPageSize,
+		"older_in_db":        olderInDB,
+	}).Info("episodes to download")
 
 	return downloadList, nil
 }
