@@ -242,6 +242,7 @@ timeout = 15                           # Download timeout in minutes (default 15
 custom_binary = "/path/to/yt-dlp"      # Custom youtube-dl/yt-dlp binary
 verbose = false                        # Stream youtube-dl output to the log in real time
                                        # (on by default with debug logging)
+                                       # and log temp file sizes during post-processing
 ```
 
 ### Global Cleanup
