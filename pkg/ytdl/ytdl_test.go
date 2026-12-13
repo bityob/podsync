@@ -1,6 +1,10 @@
 package ytdl
 
 import (
+	"bufio"
+	"bytes"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/mxpv/podsync/pkg/feed"
@@ -123,9 +127,67 @@ func TestBuildArgs(t *testing.T) {
 				YouTubeDLArgs: tst.ytdlArgs,
 			}, &model.Episode{
 				VideoURL: tst.videoURL,
-			}, tst.output)
+			}, tst.output, false)
 
 			assert.EqualValues(t, tst.expect, result)
 		})
 	}
+}
+
+func TestBuildArgsVerbose(t *testing.T) {
+	result := buildArgs(&feed.Config{
+		Format:  model.FormatAudio,
+		Quality: model.QualityHigh,
+	}, &model.Episode{
+		VideoURL: "http://url",
+	}, "/tmp/1", true)
+
+	assert.Equal(t, []string{
+		"--extract-audio", "--audio-format", "mp3", "--format", "bestaudio",
+		"--newline",
+		"--output", "/tmp/1", "http://url",
+	}, result)
+}
+
+func TestScanLinesCR(t *testing.T) {
+	input := "[info] starting\n" +
+		"[download]   0.0% of 1MiB at 1MiB/s\r" +
+		"[download]  50.0% of 1MiB at 1MiB/s\r" +
+		"[download] 100.0% of 1MiB at 1MiB/s\n" +
+		"[info] done"
+
+	scanner := bufio.NewScanner(strings.NewReader(input))
+	scanner.Split(scanLinesCR)
+
+	var tokens []string
+	for scanner.Scan() {
+		tokens = append(tokens, scanner.Text())
+	}
+
+	assert.NoError(t, scanner.Err())
+	assert.Equal(t, []string{
+		"[info] starting",
+		"[download]   0.0% of 1MiB at 1MiB/s",
+		"[download]  50.0% of 1MiB at 1MiB/s",
+		"[download] 100.0% of 1MiB at 1MiB/s",
+		"[info] done",
+	}, tokens)
+}
+
+func TestStreamPipeKeepsReadingAfterLongLine(t *testing.T) {
+	long := strings.Repeat("x", 2*1024*1024)
+	input := "[info] before\n" + long + "\n[info] after\n"
+
+	var (
+		buf bytes.Buffer
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+	)
+	wg.Add(1)
+	streamPipe(strings.NewReader(input), &buf, &mu, &wg)
+	wg.Wait()
+
+	out := buf.String()
+	assert.Contains(t, out, "[info] before")
+	assert.Contains(t, out, "[info] after", "output after a too long line must still be read")
 }

@@ -240,6 +240,8 @@ Environment variables: `PODSYNC_YOUTUBE_API_KEY`, `PODSYNC_VIMEO_API_KEY`, etc. 
 self_update = false                    # Auto-update youtube-dl every 24h
 timeout = 15                           # Download timeout in minutes (default 15)
 custom_binary = "/path/to/yt-dlp"      # Custom youtube-dl/yt-dlp binary
+verbose = false                        # Stream youtube-dl output to the log in real time
+                                       # (on by default with debug logging)
 ```
 
 ### Global Cleanup
