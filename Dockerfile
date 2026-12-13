@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.7
+
 # Download yt-dlp in its own stage, so editing the source doesn't download it
 # again. A cached build keeps the yt-dlp it downloaded first: set
 # YTDLP_VERSION, or build with --no-cache, to get a newer one.
@@ -14,14 +16,23 @@ RUN if [ "$YTDLP_VERSION" = "latest" ]; then \
 
 FROM golang:1.26 AS builder
 
-ENV TAG="nightly"
-ENV COMMIT=""
-
 WORKDIR /build
+
+# Download modules in their own layer, which only changes with go.mod and go.sum
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
 COPY . .
 
-RUN make build
+ENV TAG="nightly"
+ENV COMMIT=""
+
+# Cache mounts keep Go's build cache between image builds, so a rebuild only
+# compiles the packages that changed
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    make build
 
 # Alpine 3.24 will go EOL on 2028-05-01
 FROM alpine:3.24
