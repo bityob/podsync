@@ -46,6 +46,7 @@ Understanding how episodes flow through the system:
 - `fetchEpisodes()` iterates episodes with status `EpisodeNew` or `EpisodeError`
 - Episodes are filtered by match rules (title, description, duration, age) in `services/update/matcher.go:27-72`
 - Only `page_size` episodes are queued per update cycle (default 50)
+- Logs "skipping due to already downloaded" only for episodes the API returned in this update; older episodes in the database are only counted, in the "episodes to download" summary line
 - Downloads happen to temp directory first, then copied to storage to prevent incomplete files
 - On success: status set to `EpisodeDownloaded` with file size recorded
 - On failure: status set to `EpisodeError`, retry attempted next cycle
