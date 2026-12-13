@@ -41,6 +41,9 @@ type Episode struct {
 	Size        int64         `json:"size"`
 	Order       string        `json:"order"`
 	Status      EpisodeStatus `json:"status"` // Disk status
+	// Extension the file was saved with, so changing the feed format doesn't break already downloaded episodes.
+	// Empty for episodes saved before this field existed.
+	Extension string `json:"extension,omitempty"`
 }
 
 type Feed struct {
