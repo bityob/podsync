@@ -160,7 +160,60 @@ func main() {
 		return
 	}
 
+	// Queue of feeds to update
+	updates := make(chan *feed.Config, 16)
+	defer close(updates)
+
+	group, ctx := errgroup.WithContext(ctx)
+	defer func() {
+		if err := group.Wait(); err != nil && (err != context.Canceled && err != http.ErrServerClosed) {
+			log.WithError(err).Error("wait error")
+		}
+		log.Info("gracefully stopped")
+	}()
+
+	// Serve existing episodes before the slow youtube-dl checks (S3 content is hosted externally)
+	if !opts.Headless && cfg.Storage.Type != "s3" {
+		srv := web.New(cfg.Server, storage, database)
+
+		group.Go(func() error {
+			log.Infof("running listener at %s", srv.Addr)
+			if cfg.Server.TLS {
+				return srv.ListenAndServeTLS(cfg.Server.CertificatePath, cfg.Server.KeyFilePath)
+			} else {
+				return srv.ListenAndServe()
+			}
+		})
+
+		group.Go(func() error {
+			// Shutdown web server
+			defer func() {
+				ctxShutDown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer func() {
+					cancel()
+				}()
+				log.Info("shutting down web server")
+				if err := srv.Shutdown(ctxShutDown); err != nil {
+					log.WithError(err).Error("server shutdown failed")
+				}
+			}()
+
+			for {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-stop:
+					cancel()
+					return nil
+				}
+			}
+		})
+	}
+
 	downloader, err := ytdl.New(ctx, cfg.Downloader)
+	if ctx.Err() != nil {
+		return // Stopped during startup
+	}
 	if err != nil {
 		log.WithError(err).Fatal("youtube-dl error")
 	}
@@ -191,18 +244,6 @@ func main() {
 		}
 		return
 	}
-
-	// Queue of feeds to update
-	updates := make(chan *feed.Config, 16)
-	defer close(updates)
-
-	group, ctx := errgroup.WithContext(ctx)
-	defer func() {
-		if err := group.Wait(); err != nil && (err != context.Canceled && err != http.ErrServerClosed) {
-			log.WithError(err).Error("wait error")
-		}
-		log.Info("gracefully stopped")
-	}()
 
 	// Create Cron
 	c := cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DiscardLogger)))
@@ -262,46 +303,6 @@ func main() {
 			c.Stop()
 
 			return ctx.Err()
-		}
-	})
-
-	if cfg.Storage.Type == "s3" {
-		return // S3 content is hosted externally
-	}
-
-	// Run web server
-	srv := web.New(cfg.Server, storage, database)
-
-	group.Go(func() error {
-		log.Infof("running listener at %s", srv.Addr)
-		if cfg.Server.TLS {
-			return srv.ListenAndServeTLS(cfg.Server.CertificatePath, cfg.Server.KeyFilePath)
-		} else {
-			return srv.ListenAndServe()
-		}
-	})
-
-	group.Go(func() error {
-		// Shutdown web server
-		defer func() {
-			ctxShutDown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer func() {
-				cancel()
-			}()
-			log.Info("shutting down web server")
-			if err := srv.Shutdown(ctxShutDown); err != nil {
-				log.WithError(err).Error("server shutdown failed")
-			}
-		}()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-stop:
-				cancel()
-				return nil
-			}
 		}
 	})
 }
