@@ -145,7 +145,52 @@
             text-decoration: none;
         }
         
+        /* Podcast list and header */
+        .podcast-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            gap: 16px;
+        }
+        .podcast-tile {
+            display: block;
+            padding: 12px;
+            color: #1D1D1F;
+            text-decoration: none;
+        }
+        .podcast-tile .episode-image,
+        .podcast-tile .episode-image-placeholder {
+            width: 100%;
+            height: auto;
+            aspect-ratio: 1;
+        }
+        .podcast-name {
+            font-weight: 600;
+            line-height: 1.3;
+            margin: 10px 0 4px;
+            overflow-wrap: anywhere;
+        }
+        .podcast-description {
+            max-height: 4.2em;
+            overflow-y: auto;
+            white-space: pre-line;
+            overflow-wrap: anywhere;
+        }
+
         /* Navigation */
+        .view-link {
+            color: #6D6D70;
+            font-weight: 600;
+            text-decoration: none;
+            padding: 4px 2px;
+            border-bottom: 2px solid transparent;
+        }
+        .view-link:hover {
+            color: #AF52DE;
+        }
+        .view-link.active {
+            color: #AF52DE;
+            border-bottom-color: #AF52DE;
+        }
         .navbar {
             background: white !important;
             border: none;
@@ -288,13 +333,17 @@
 </head>
 <body>
     <!-- Navigation -->
-    <nav class="navbar navbar-expand-lg shadow-sm">
-        <div class="container">
-            <a class="navbar-brand" href="#">
+    <nav class="navbar navbar-expand shadow-sm">
+        <div class="container flex-wrap gap-2">
+            <a class="navbar-brand" href="#/">
                 <i class="bi bi-headphones me-2"></i>
                 Podsync
             </a>
-            <div class="navbar-nav ms-auto d-flex align-items-center gap-3">
+            <div class="d-flex gap-3">
+                <a class="view-link" href="#/">Latest</a>
+                <a class="view-link" href="#/podcasts">Podcasts</a>
+            </div>
+            <div class="navbar-nav ms-auto d-flex flex-row align-items-center gap-3">
                 <span class="navbar-text" id="episode-count">
                     Loading episodes...
                 </span>
@@ -308,16 +357,6 @@
 
     <!-- Main Content -->
     <div class="container mt-4">
-        <!-- Header -->
-        <div class="row mb-4">
-            <div class="col">
-                <h2 class="mb-3">
-                    <i class="bi bi-list-ul me-2"></i>
-                    Latest Episodes
-                </h2>
-            </div>
-        </div>
-
         <!-- Loading Spinner -->
         <div id="loading" class="text-center">
             <div class="loading-spinner"></div>
@@ -330,10 +369,8 @@
             <strong>Error!</strong> <span id="error-text"></span>
         </div>
 
-        <!-- Episodes List -->
-        <div id="episodes-container" class="d-none">
-            <!-- Episodes will be dynamically inserted here -->
-        </div>
+        <!-- Views, each one is rendered into its own section when first opened -->
+        <div id="views"></div>
     </div>
 
     <!-- Bootstrap JS -->
@@ -440,11 +477,11 @@
         }
 
         /**
-         * Fetches and parses RSS feed to extract episodes
+         * Fetches and parses an RSS feed
          * @param {string} feedUrl - The RSS feed URL
-         * @returns {Promise<Array>} Array of episode objects
+         * @returns {Promise<Object|null>} The podcast with its episodes, or null if it can't be loaded
          */
-        async function fetchEpisodesFromFeed(feedUrl) {
+        async function fetchPodcast(feedUrl) {
             try {
                 const response = await fetch(feedUrl);
                 
@@ -462,53 +499,76 @@
                     throw new Error('RSS parsing error: ' + parserError.textContent);
                 }
                 
-                return parseRSSEpisodes(rssDoc, feedUrl);
+                return parsePodcast(rssDoc, feedUrl);
                 
             } catch (error) {
                 console.error(`Error fetching feed ${feedUrl}:`, error);
-                return []; // Return empty array on error to continue processing other feeds
+                return null; // Continue with the other feeds
             }
         }
 
+        const ITUNES_NS = 'http://www.itunes.com/dtds/podcast-1.0.dtd';
+
         /**
-         * Parses RSS XML to extract episode information
+         * Finds a direct child iTunes tag, e.g. <itunes:duration>
+         * @param {Element} parent - The channel or item element
+         * @param {string} name - The tag name without its prefix
+         * @returns {Element|undefined} The tag, if present
+         */
+        function itunesTag(parent, name) {
+            return Array.from(parent.children)
+                .find(el => el.namespaceURI === ITUNES_NS && el.localName === name);
+        }
+
+        /**
+         * Returns the feed ID from its URL, e.g. "ID1" for https://localhost/ID1.xml
+         * @param {string} feedUrl - The RSS feed URL
+         * @returns {string} The feed ID
+         */
+        function feedIdFromUrl(feedUrl) {
+            const file = new URL(feedUrl, location.href).pathname.split('/').pop();
+            return decodeURIComponent(file).replace(/\.xml$/, '');
+        }
+
+        /**
+         * Parses RSS XML to extract the podcast and its episodes
          * @param {Document} rssDoc - The parsed RSS XML document
          * @param {string} feedUrl - The original feed URL for reference
-         * @returns {Array} Array of episode objects
+         * @returns {Object|null} The podcast, its episodes are sorted from newest to oldest
          */
-        function parseRSSEpisodes(rssDoc, feedUrl) {
+        function parsePodcast(rssDoc, feedUrl) {
             const episodes = [];
             const channel = rssDoc.querySelector('channel');
             
             if (!channel) {
                 console.warn(`No channel found in RSS feed: ${feedUrl}`);
-                return episodes;
+                return null;
             }
             
             // Get feed metadata
+            const feedId = feedIdFromUrl(feedUrl);
             const feedTitle = channel.querySelector('title')?.textContent || 'Unknown Feed';
             const feedDescription = channel.querySelector('description')?.textContent || '';
             const feedLink = channel.querySelector('link')?.textContent || '';
+            const feedImage = itunesTag(channel, 'image')?.getAttribute('href') ||
+                channel.querySelector('image url')?.textContent || '';
             
             // Get all items (episodes)
             const items = channel.querySelectorAll('item');
             
             items.forEach(item => {
                 const episode = {
+                    feedId: feedId,
                     feedUrl: feedUrl,
                     feedTitle: feedTitle,
-                    feedLink: feedLink,
                     title: item.querySelector('title')?.textContent || 'Untitled Episode',
                     description: item.querySelector('description')?.textContent || '',
                     link: item.querySelector('link')?.textContent || '',
                     pubDate: item.querySelector('pubDate')?.textContent || '',
                     guid: item.querySelector('guid')?.textContent || '',
-                    author: item.querySelector('author')?.textContent || 
-                           item.querySelector('itunes\\:author, author[itunes]')?.textContent || '',
-                    duration: item.querySelector('itunes\\:duration, duration[itunes]')?.textContent || '',
-                    image: item.querySelector('itunes\\:image, image[itunes]')?.getAttribute('href') || 
-                           channel.querySelector('itunes\\:image, image[itunes]')?.getAttribute('href') || 
-                           channel.querySelector('image url')?.textContent || '',
+                    author: item.querySelector('author')?.textContent || '',
+                    duration: itunesTag(item, 'duration')?.textContent || '',
+                    image: itunesTag(item, 'image')?.getAttribute('href') || feedImage,
                     enclosureUrl: item.querySelector('enclosure')?.getAttribute('url') || '',
                     enclosureType: item.querySelector('enclosure')?.getAttribute('type') || '',
                     enclosureLength: item.querySelector('enclosure')?.getAttribute('length') || ''
@@ -528,40 +588,36 @@
                 episodes.push(episode);
             });
             
-            return episodes;
+            return {
+                id: feedId,
+                url: feedUrl,
+                title: feedTitle,
+                description: feedDescription,
+                link: feedLink,
+                image: feedImage,
+                episodes: episodes.sort(newestFirst)
+            };
         }
 
         /**
-         * Fetches all episodes from OPML feeds and sorts them by publication date
-         * @param {Object} opmlData - The parsed OPML data
-         * @returns {Promise<Array>} Array of all episodes sorted by publication date (newest first)
+         * Compares episodes by publication date, newest first
          */
-        async function getAllEpisodesSortedByDate(opmlData) {
-            const allEpisodes = [];
+        function newestFirst(a, b) {
+            return b.pubDateParsed.getTime() - a.pubDateParsed.getTime();
+        }
+
+        /**
+         * Fetches all podcasts listed in the OPML
+         * @param {Object} opmlData - The parsed OPML data
+         * @returns {Promise<Array>} Array of podcasts sorted by title
+         */
+        async function getPodcasts(opmlData) {
             const feedUrls = extractFeedUrls(opmlData.body);
+            const loaded = await Promise.all(feedUrls.map(feed => fetchPodcast(feed.xmlUrl)));
             
-            console.log(`Found ${feedUrls.length} feeds to process...`);
-            
-            // Fetch episodes from all feeds concurrently
-            const episodePromises = feedUrls.map(async (feedData) => {
-                console.log(`Fetching episodes from: ${feedData.title}`);
-                const episodes = await fetchEpisodesFromFeed(feedData.xmlUrl);
-                return episodes;
-            });
-            
-            // Wait for all feeds to be processed
-            const episodeArrays = await Promise.all(episodePromises);
-            
-            // Flatten the array of arrays
-            episodeArrays.forEach(episodes => {
-                allEpisodes.push(...episodes);
-            });
-            
-            // Sort by publication date (newest first)
-            allEpisodes.sort((a, b) => b.pubDateParsed.getTime() - a.pubDateParsed.getTime());
-            
-            console.log(`Total episodes found: ${allEpisodes.length}`);
-            return allEpisodes;
+            return loaded
+                .filter(podcast => podcast)
+                .sort((a, b) => a.title.localeCompare(b.title));
         }
 
         /**
@@ -592,39 +648,43 @@
             return feeds;
         }
 
+        /**
+         * Escapes text from a feed so it can't inject markup into the page
+         * @param {string} text - The text to escape
+         * @returns {string} HTML-safe text, also valid inside a quoted attribute
+         */
+        function escapeHtml(text) {
+            const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+            return String(text).replace(/[&<>"']/g, char => entities[char]);
+        }
+
         // UI-specific functions
-        let allEpisodes = [];
+        let podcasts = [];
+        const sections = {}; // Rendered views by route
+        const scrollPositions = {};
+        let currentRoute = null;
 
         /**
-         * Loads episodes and displays them in the UI
+         * Loads podcasts and displays the view from the page URL
          */
         async function loadEpisodes() {
             const loading = document.getElementById('loading');
             const errorMessage = document.getElementById('error-message');
-            const episodesContainer = document.getElementById('episodes-container');
-            const episodeCount = document.getElementById('episode-count');
             
             // Show loading, hide others
             loading.classList.remove('d-none');
             errorMessage.classList.add('d-none');
-            episodesContainer.classList.add('d-none');
             
             try {
                 // You can change this URL to your OPML file
                 const opmlUrl = 'podsync.opml';
                 const opmlData = await loadOPMLFromURL(opmlUrl);
                 
-                allEpisodes = await getAllEpisodesSortedByDate(opmlData);
+                podcasts = await getPodcasts(opmlData);
                 
-                // Update episode count
-                episodeCount.textContent = `${allEpisodes.length} episodes loaded`;
-                
-                // Display all episodes
-                displayEpisodesInUI(allEpisodes);
-                
-                // Hide loading, show episodes
                 loading.classList.add('d-none');
-                episodesContainer.classList.remove('d-none');
+                window.addEventListener('hashchange', showCurrentView);
+                showCurrentView();
                 
             } catch (error) {
                 console.error('Error loading episodes:', error);
@@ -637,23 +697,168 @@
         }
 
         /**
-         * Displays episodes in the UI
-         * @param {Array} episodes - Episodes to display
+         * Shows the view for the current URL: latest episodes, all podcasts or one podcast.
+         * Hidden views stay on the page, so an episode keeps playing while browsing.
          */
-        function displayEpisodesInUI(episodes) {
-            const container = document.getElementById('episodes-container');
+        function showCurrentView() {
+            if (currentRoute !== null) {
+                scrollPositions[currentRoute] = window.scrollY;
+            }
             
-            container.innerHTML = episodes.map((episode, index) => {
+            const route = location.hash.replace(/^#\/?/, '');
+            const view = getView(route);
+            
+            if (!sections[route]) {
+                sections[route] = document.createElement('section');
+                sections[route].innerHTML = view.render();
+                document.getElementById('views').append(sections[route]);
+            }
+            for (const [name, section] of Object.entries(sections)) {
+                section.classList.toggle('d-none', name !== route);
+            }
+            
+            document.querySelectorAll('.view-link').forEach(link => {
+                link.classList.toggle('active', link.getAttribute('href') === view.tab);
+            });
+            document.getElementById('episode-count').textContent = view.summary;
+            document.title = view.title ? `${view.title} - Podsync` : 'Podsync';
+            
+            currentRoute = route;
+            window.scrollTo(0, scrollPositions[route] || 0);
+        }
+
+        /**
+         * Finds the view for a route
+         * @param {string} route - The URL hash without "#/"
+         * @returns {Object} Page title, navbar summary, active tab and a render function
+         */
+        function getView(route) {
+            if (route === 'podcasts') {
+                return {
+                    title: 'Podcasts',
+                    summary: countOf(podcasts.length, 'podcast'),
+                    tab: '#/podcasts',
+                    render: renderPodcastList
+                };
+            }
+            
+            if (route.startsWith('podcast/')) {
+                const podcast = podcasts.find(podcast => podcastHref(podcast.id) === `#/${route}`);
+                return {
+                    title: podcast?.title || 'Podcast not found',
+                    summary: countOf(podcast?.episodes.length || 0, 'episode'),
+                    tab: '#/podcasts',
+                    render: () => renderPodcast(podcast)
+                };
+            }
+            
+            const episodes = podcasts.flatMap(podcast => podcast.episodes).sort(newestFirst);
+            return {
+                title: '',
+                summary: countOf(episodes.length, 'episode'),
+                tab: '#/',
+                render: () => renderHeading('bi-list-ul', 'Latest Episodes') + renderEpisodes(episodes)
+            };
+        }
+
+        function podcastHref(feedId) {
+            return `#/podcast/${encodeURIComponent(feedId)}`;
+        }
+
+        function countOf(count, noun) {
+            return `${count} ${noun}${count === 1 ? '' : 's'}`;
+        }
+
+        function renderHeading(icon, text) {
+            return `<h2 class="mb-4"><i class="bi ${icon} me-2"></i>${escapeHtml(text)}</h2>`;
+        }
+
+        /**
+         * Renders an image that turns into a placeholder icon when it is missing or fails to load
+         */
+        function renderImage(url, alt) {
+            const placeholder = hidden => `
+                <div class="episode-image-placeholder" ${hidden ? 'style="display: none;"' : ''}>
+                    <i class="bi bi-image"></i>
+                </div>`;
+            
+            return url ?
+                `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}" class="episode-image" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">` + placeholder(true) :
+                placeholder(false);
+        }
+
+        /**
+         * Renders the grid of all podcasts
+         * @returns {string} HTML of the view
+         */
+        function renderPodcastList() {
+            const tiles = podcasts.map(podcast => {
+                const newest = podcast.episodes[0];
+                return `
+                    <a class="card episode-card podcast-tile" href="${podcastHref(podcast.id)}">
+                        ${renderImage(podcast.image, '')}
+                        <div class="podcast-name text-start" dir="auto">${escapeHtml(podcast.title)}</div>
+                        <small class="episode-meta">
+                            ${countOf(podcast.episodes.length, 'episode')}${newest ? ` &middot; ${newest.pubDateParsed.toLocaleDateString()}` : ''}
+                        </small>
+                    </a>
+                `;
+            }).join('');
+            
+            return renderHeading('bi-collection-play', 'Podcasts') +
+                (tiles ? `<div class="podcast-grid">${tiles}</div>` : '<p class="episode-meta">No podcasts yet.</p>');
+        }
+
+        /**
+         * Renders one podcast with its episodes
+         * @param {Object|undefined} podcast - The podcast to render
+         * @returns {string} HTML of the view
+         */
+        function renderPodcast(podcast) {
+            if (!podcast) {
+                return `
+                    ${renderHeading('bi-question-circle', 'Podcast not found')}
+                    <a href="#/podcasts">Show all podcasts</a>
+                `;
+            }
+            
+            return `
+                <div class="d-flex gap-3 mb-4">
+                    <div>${renderImage(podcast.image, podcast.title)}</div>
+                    <div class="flex-grow-1" style="min-width: 0;">
+                        <h2 class="h4 mb-2 text-start" dir="auto">${escapeHtml(podcast.title)}</h2>
+                        <div class="d-flex flex-wrap gap-2 mb-2">
+                            ${podcast.link ? `
+                                <a href="${escapeHtml(podcast.link)}" target="_blank" class="btn btn-outline-primary btn-sm">
+                                    <i class="bi bi-box-arrow-up-right me-1"></i>Source
+                                </a>` : ''
+                            }
+                            <a href="${escapeHtml(podcast.url)}" target="_blank" class="btn btn-outline-warning btn-sm">
+                                <i class="bi bi-rss me-1"></i>RSS
+                            </a>
+                        </div>
+                        <div class="description-text podcast-description text-start" dir="auto">${escapeHtml(podcast.description.trim())}</div>
+                    </div>
+                </div>
+                ${renderEpisodes(podcast.episodes) || '<p class="episode-meta">No episodes yet.</p>'}
+            `;
+        }
+
+        /**
+         * Renders a list of episodes
+         * @param {Array} episodes - Episodes to render
+         * @returns {string} HTML of the list
+         */
+        function renderEpisodes(episodes) {
+            return episodes.map(episode => {
                 const date = episode.pubDateParsed.toLocaleDateString();
                 const time = episode.pubDateParsed.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-                const shortDesc = episode.description ? 
-                    (episode.description.length > 200 ? 
-                        episode.description.substring(0, 200) + '...' : 
-                        episode.description) : 
-                    'No description available';
                 
                 // Clean up HTML tags from description
-                const cleanDesc = shortDesc.replace(/<[^>]*>/g, '');
+                const cleanDesc = episode.description.replace(/<[^>]*>/g, '');
+                const shortDesc = cleanDesc.length > 200 ?
+                    cleanDesc.substring(0, 200) + '...' :
+                    cleanDesc || 'No description available';
                 
                 return `
                     <div class="card episode-card mb-3">
@@ -662,7 +867,7 @@
                                 <div class="col-auto">
                                     <div class="controls-section d-flex flex-column align-items-center gap-2">
                                         ${episode.enclosureUrl ? 
-                                            `<button class="play-button" onclick="togglePlay('${episode.enclosureUrl}', this)" title="Play episode">
+                                            `<button class="play-button" onclick="togglePlay(this)" title="Play episode">
                                                 <i class="bi bi-play-fill"></i>
                                             </button>` :
                                             `<div class="play-button" style="opacity: 0.5;" title="No audio available">
@@ -670,7 +875,7 @@
                                             </div>`
                                         }
                                         ${episode.enclosureUrl ? 
-                                            `<a href="${episode.enclosureUrl}" target="_blank" class="text-success" style="font-size: 1.2rem;" title="Download Audio">
+                                            `<a href="${escapeHtml(episode.enclosureUrl)}" target="_blank" class="text-success" style="font-size: 1.2rem;" title="Download Audio">
                                                 <i class="bi bi-download"></i>
                                             </a>` : ''
                                         }
@@ -678,19 +883,16 @@
                                 </div>
                                 <div class="col">
                                     <div class="d-flex flex-wrap align-items-center mb-2">
-                                        ${episode.feedLink ? 
-                                            `<a href="${episode.feedLink}" target="_blank" class="badge feed-badge me-2">${episode.feedTitle}</a>` :
-                                            `<span class="badge feed-badge me-2">${episode.feedTitle}</span>`
-                                        }
-                                        <a href="${episode.feedUrl}" target="_blank" class="text-warning me-2" style="font-size: 0.9rem;" title="RSS Feed">
+                                        <a href="${podcastHref(episode.feedId)}" class="badge feed-badge me-2" dir="auto">${escapeHtml(episode.feedTitle)}</a>
+                                        <a href="${escapeHtml(episode.feedUrl)}" target="_blank" class="text-warning me-2" style="font-size: 0.9rem;" title="RSS Feed">
                                             <i class="bi bi-rss"></i>
                                         </a>
                                         ${episode.author ? 
-                                            `<small class="episode-meta me-2">by ${episode.author}</small>` : ''
+                                            `<small class="episode-meta me-2">by ${escapeHtml(episode.author)}</small>` : ''
                                         }
                                         ${episode.duration ? 
                                             `<span class="badge duration-badge me-2">
-                                                <i class="bi bi-clock me-1"></i>${episode.duration}
+                                                <i class="bi bi-clock me-1"></i>${escapeHtml(episode.duration)}
                                             </span>` : ''
                                         }
                                         <small class="episode-meta">
@@ -698,32 +900,24 @@
                                         </small>
                                     </div>
                                     
-                                    <h5 class="card-title mb-2">
+                                    <h5 class="card-title mb-2" dir="auto">
                                         ${episode.link ? 
-                                            `<a href="${episode.link}" target="_blank" class="episode-title">${episode.title}</a>` :
-                                            `<span class="episode-title">${episode.title}</span>`
+                                            `<a href="${escapeHtml(episode.link)}" target="_blank" class="episode-title">${escapeHtml(episode.title)}</a>` :
+                                            `<span class="episode-title">${escapeHtml(episode.title)}</span>`
                                         }
                                     </h5>
                                     
-                                    <p class="description-text mb-2">${cleanDesc}</p>
+                                    <p class="description-text mb-2" dir="auto">${escapeHtml(shortDesc)}</p>
                                     
                                     ${episode.enclosureUrl ? 
                                         `<audio class="audio-player d-none" controls preload="none">
-                                            <source src="${episode.enclosureUrl}" type="${episode.enclosureType || 'audio/mpeg'}">
+                                            <source src="${escapeHtml(episode.enclosureUrl)}" type="${escapeHtml(episode.enclosureType || 'audio/mpeg')}">
                                             Your browser does not support the audio element.
                                         </audio>` : ''
                                     }
                                 </div>
                                 <div class="col-auto">
-                                    ${episode.image ? 
-                                        `<img src="${episode.image}" alt="${episode.title}" class="episode-image" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                                         <div class="episode-image-placeholder" style="display: none;">
-                                             <i class="bi bi-image"></i>
-                                         </div>` :
-                                        `<div class="episode-image-placeholder">
-                                             <i class="bi bi-image"></i>
-                                         </div>`
-                                    }
+                                    ${renderImage(episode.image, episode.title)}
                                 </div>
                             </div>
                         </div>
@@ -734,38 +928,40 @@
 
         /**
          * Toggles audio playback
-         * @param {string} audioUrl - URL of the audio file
          * @param {HTMLElement} button - The play button element
          */
-        function togglePlay(audioUrl, button) {
+        function togglePlay(button) {
             const audioPlayer = button.closest('.card-body').querySelector('.audio-player');
-            const icon = button.querySelector('i');
             
-            if (audioPlayer.classList.contains('d-none')) {
-                // Show player and start playing
-                audioPlayer.classList.remove('d-none');
+            audioPlayer.classList.remove('d-none');
+            if (audioPlayer.paused) {
                 audioPlayer.play();
-                icon.className = 'bi bi-pause-fill';
-                button.title = 'Pause episode';
             } else {
-                // Toggle play/pause
-                if (audioPlayer.paused) {
-                    audioPlayer.play();
-                    icon.className = 'bi bi-pause-fill';
-                    button.title = 'Pause episode';
-                } else {
-                    audioPlayer.pause();
-                    icon.className = 'bi bi-play-fill';
-                    button.title = 'Play episode';
-                }
+                audioPlayer.pause();
             }
-            
-            // Add event listeners for when audio ends
-            audioPlayer.addEventListener('ended', function() {
-                icon.className = 'bi bi-play-fill';
-                button.title = 'Play episode';
-            });
         }
+
+        /**
+         * Keeps the play button in sync with its player
+         * @param {HTMLAudioElement} audioPlayer - The player that started or stopped
+         */
+        function updatePlayButton(audioPlayer) {
+            const button = audioPlayer.closest('.card-body').querySelector('.play-button');
+            button.querySelector('i').className = audioPlayer.paused ? 'bi bi-play-fill' : 'bi bi-pause-fill';
+            button.title = audioPlayer.paused ? 'Play episode' : 'Pause episode';
+        }
+
+        // Media events don't bubble, so listen in the capture phase
+        document.addEventListener('play', event => {
+            // Play one episode at a time, the other one may be in a hidden view
+            document.querySelectorAll('.audio-player').forEach(audioPlayer => {
+                if (audioPlayer !== event.target) {
+                    audioPlayer.pause();
+                }
+            });
+            updatePlayButton(event.target);
+        }, true);
+        document.addEventListener('pause', event => updatePlayButton(event.target), true);
 
         // Load episodes when page loads
         document.addEventListener('DOMContentLoaded', function() {
