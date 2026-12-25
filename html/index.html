@@ -604,6 +604,16 @@
             return feeds;
         }
 
+        /**
+         * Escapes text from a feed so it can't inject markup into the page
+         * @param {string} text - The text to escape
+         * @returns {string} HTML-safe text, also valid inside a quoted attribute
+         */
+        function escapeHtml(text) {
+            const entities = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'};
+            return String(text).replace(/[&<>"']/g, char => entities[char]);
+        }
+
         // UI-specific functions
         let allEpisodes = [];
 
@@ -658,14 +668,12 @@
             container.innerHTML = episodes.map((episode, index) => {
                 const date = episode.pubDateParsed.toLocaleDateString();
                 const time = episode.pubDateParsed.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-                const shortDesc = episode.description ? 
-                    (episode.description.length > 200 ? 
-                        episode.description.substring(0, 200) + '...' : 
-                        episode.description) : 
-                    'No description available';
                 
                 // Clean up HTML tags from description
-                const cleanDesc = shortDesc.replace(/<[^>]*>/g, '');
+                const cleanDesc = episode.description.replace(/<[^>]*>/g, '');
+                const shortDesc = cleanDesc.length > 200 ?
+                    cleanDesc.substring(0, 200) + '...' :
+                    cleanDesc || 'No description available';
                 
                 return `
                     <div class="card episode-card mb-3">
@@ -674,7 +682,7 @@
                                 <div class="col-auto">
                                     <div class="controls-section d-flex flex-column align-items-center gap-2">
                                         ${episode.enclosureUrl ? 
-                                            `<button class="play-button" onclick="togglePlay('${episode.enclosureUrl}', this)" title="Play episode">
+                                            `<button class="play-button" onclick="togglePlay(this)" title="Play episode">
                                                 <i class="bi bi-play-fill"></i>
                                             </button>` :
                                             `<div class="play-button" style="opacity: 0.5;" title="No audio available">
@@ -682,7 +690,7 @@
                                             </div>`
                                         }
                                         ${episode.enclosureUrl ? 
-                                            `<a href="${episode.enclosureUrl}" target="_blank" class="text-success" style="font-size: 1.2rem;" title="Download Audio">
+                                            `<a href="${escapeHtml(episode.enclosureUrl)}" target="_blank" class="text-success" style="font-size: 1.2rem;" title="Download Audio">
                                                 <i class="bi bi-download"></i>
                                             </a>` : ''
                                         }
@@ -691,18 +699,18 @@
                                 <div class="col">
                                     <div class="d-flex flex-wrap align-items-center mb-2">
                                         ${episode.feedLink ? 
-                                            `<a href="${episode.feedLink}" target="_blank" class="badge feed-badge me-2">${episode.feedTitle}</a>` :
-                                            `<span class="badge feed-badge me-2">${episode.feedTitle}</span>`
+                                            `<a href="${escapeHtml(episode.feedLink)}" target="_blank" class="badge feed-badge me-2">${escapeHtml(episode.feedTitle)}</a>` :
+                                            `<span class="badge feed-badge me-2">${escapeHtml(episode.feedTitle)}</span>`
                                         }
-                                        <a href="${episode.feedUrl}" target="_blank" class="text-warning me-2" style="font-size: 0.9rem;" title="RSS Feed">
+                                        <a href="${escapeHtml(episode.feedUrl)}" target="_blank" class="text-warning me-2" style="font-size: 0.9rem;" title="RSS Feed">
                                             <i class="bi bi-rss"></i>
                                         </a>
                                         ${episode.author ? 
-                                            `<small class="episode-meta me-2">by ${episode.author}</small>` : ''
+                                            `<small class="episode-meta me-2">by ${escapeHtml(episode.author)}</small>` : ''
                                         }
                                         ${episode.duration ? 
                                             `<span class="badge duration-badge me-2">
-                                                <i class="bi bi-clock me-1"></i>${episode.duration}
+                                                <i class="bi bi-clock me-1"></i>${escapeHtml(episode.duration)}
                                             </span>` : ''
                                         }
                                         <small class="episode-meta">
@@ -712,23 +720,23 @@
                                     
                                     <h5 class="card-title mb-2">
                                         ${episode.link ? 
-                                            `<a href="${episode.link}" target="_blank" class="episode-title">${episode.title}</a>` :
-                                            `<span class="episode-title">${episode.title}</span>`
+                                            `<a href="${escapeHtml(episode.link)}" target="_blank" class="episode-title">${escapeHtml(episode.title)}</a>` :
+                                            `<span class="episode-title">${escapeHtml(episode.title)}</span>`
                                         }
                                     </h5>
                                     
-                                    <p class="description-text mb-2">${cleanDesc}</p>
+                                    <p class="description-text mb-2">${escapeHtml(shortDesc)}</p>
                                     
                                     ${episode.enclosureUrl ? 
                                         `<audio class="audio-player d-none" controls preload="none">
-                                            <source src="${episode.enclosureUrl}" type="${episode.enclosureType || 'audio/mpeg'}">
+                                            <source src="${escapeHtml(episode.enclosureUrl)}" type="${escapeHtml(episode.enclosureType || 'audio/mpeg')}">
                                             Your browser does not support the audio element.
                                         </audio>` : ''
                                     }
                                 </div>
                                 <div class="col-auto">
                                     ${episode.image ? 
-                                        `<img src="${episode.image}" alt="${episode.title}" class="episode-image" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                                        `<img src="${escapeHtml(episode.image)}" alt="${escapeHtml(episode.title)}" class="episode-image" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
                                          <div class="episode-image-placeholder" style="display: none;">
                                              <i class="bi bi-image"></i>
                                          </div>` :
@@ -746,10 +754,9 @@
 
         /**
          * Toggles audio playback
-         * @param {string} audioUrl - URL of the audio file
          * @param {HTMLElement} button - The play button element
          */
-        function togglePlay(audioUrl, button) {
+        function togglePlay(button) {
             const audioPlayer = button.closest('.card-body').querySelector('.audio-player');
             const icon = button.querySelector('i');
             
