@@ -470,6 +470,19 @@
             }
         }
 
+        const ITUNES_NS = 'http://www.itunes.com/dtds/podcast-1.0.dtd';
+
+        /**
+         * Finds a direct child iTunes tag, e.g. <itunes:duration>
+         * @param {Element} parent - The channel or item element
+         * @param {string} name - The tag name without its prefix
+         * @returns {Element|undefined} The tag, if present
+         */
+        function itunesTag(parent, name) {
+            return Array.from(parent.children)
+                .find(el => el.namespaceURI === ITUNES_NS && el.localName === name);
+        }
+
         /**
          * Parses RSS XML to extract episode information
          * @param {Document} rssDoc - The parsed RSS XML document
@@ -489,6 +502,8 @@
             const feedTitle = channel.querySelector('title')?.textContent || 'Unknown Feed';
             const feedDescription = channel.querySelector('description')?.textContent || '';
             const feedLink = channel.querySelector('link')?.textContent || '';
+            const feedImage = itunesTag(channel, 'image')?.getAttribute('href') ||
+                channel.querySelector('image url')?.textContent || '';
             
             // Get all items (episodes)
             const items = channel.querySelectorAll('item');
@@ -503,12 +518,9 @@
                     link: item.querySelector('link')?.textContent || '',
                     pubDate: item.querySelector('pubDate')?.textContent || '',
                     guid: item.querySelector('guid')?.textContent || '',
-                    author: item.querySelector('author')?.textContent || 
-                           item.querySelector('itunes\\:author, author[itunes]')?.textContent || '',
-                    duration: item.querySelector('itunes\\:duration, duration[itunes]')?.textContent || '',
-                    image: item.querySelector('itunes\\:image, image[itunes]')?.getAttribute('href') || 
-                           channel.querySelector('itunes\\:image, image[itunes]')?.getAttribute('href') || 
-                           channel.querySelector('image url')?.textContent || '',
+                    author: item.querySelector('author')?.textContent || '',
+                    duration: itunesTag(item, 'duration')?.textContent || '',
+                    image: itunesTag(item, 'image')?.getAttribute('href') || feedImage,
                     enclosureUrl: item.querySelector('enclosure')?.getAttribute('url') || '',
                     enclosureType: item.querySelector('enclosure')?.getAttribute('type') || '',
                     enclosureLength: item.querySelector('enclosure')?.getAttribute('length') || ''
